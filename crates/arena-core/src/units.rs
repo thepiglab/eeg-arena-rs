@@ -12,6 +12,10 @@ pub enum PhysicalUnit {
     Millivolts,
     #[serde(rename = "uV", alias = "uv", alias = "µV", alias = "μV", alias = "microvolt", alias = "microvolts")]
     Microvolts,
+    #[serde(rename = "0.1uV", alias = "0.1uv", alias = "tenth_uv", alias = "tenth_microvolt")]
+    TenthMicrovolts,
+    #[serde(rename = "nV", alias = "nv", alias = "nanovolt", alias = "nanovolts")]
+    Nanovolts,
 }
 
 impl PhysicalUnit {
@@ -22,6 +26,8 @@ impl PhysicalUnit {
             PhysicalUnit::Volts => 1.0e6,
             PhysicalUnit::Millivolts => 1.0e3,
             PhysicalUnit::Microvolts => 1.0,
+            PhysicalUnit::TenthMicrovolts => 0.1,
+            PhysicalUnit::Nanovolts => 1.0e-3,
         }
     }
 
@@ -32,20 +38,38 @@ impl PhysicalUnit {
             PhysicalUnit::Volts => "V",
             PhysicalUnit::Millivolts => "mV",
             PhysicalUnit::Microvolts => "uV",
+            PhysicalUnit::TenthMicrovolts => "0.1uV",
+            PhysicalUnit::Nanovolts => "nV",
         }
     }
 
     /// Strict parser rejecting empty or ambiguous unit strings.
+    /// Note: Uppercase `"NV"` (Jaeger-Toennies EDF "Normalized Voltage / No Value") is explicitly
+    /// rejected here so it is never silently misread as SI nanovolts (`nV`).
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
         let s = raw.trim();
-        match s.to_ascii_lowercase().as_str() {
+        let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact == "NV" {
+            return Err(CoreError::UnknownUnit(raw.to_string()));
+        }
+        match compact.to_ascii_lowercase().as_str() {
             "v" | "volt" | "volts" => Ok(PhysicalUnit::Volts),
             "mv" | "millivolt" | "millivolts" => Ok(PhysicalUnit::Millivolts),
             "uv" | "microvolt" | "microvolts" => Ok(PhysicalUnit::Microvolts),
+            "0.1uv" | "0.1microvolt" | "0.1microvolts" | "tenth_uv" => {
+                Ok(PhysicalUnit::TenthMicrovolts)
+            }
+            "nv" | "nanovolt" | "nanovolts" => Ok(PhysicalUnit::Nanovolts),
             _ => {
                 // Handle Unicode micro signs U+00B5 (µ) and U+03BC (μ)
-                if s == "µV" || s == "μV" || s == "µv" || s == "μv" {
+                if compact == "µV" || compact == "μV" || compact == "µv" || compact == "μv" {
                     Ok(PhysicalUnit::Microvolts)
+                } else if compact == "0.1µV"
+                    || compact == "0.1μV"
+                    || compact == "0.1µv"
+                    || compact == "0.1μv"
+                {
+                    Ok(PhysicalUnit::TenthMicrovolts)
                 } else {
                     Err(CoreError::UnknownUnit(raw.to_string()))
                 }
@@ -487,6 +511,11 @@ mod tests {
         assert_eq!(PhysicalUnit::parse("uV").unwrap(), PhysicalUnit::Microvolts);
         assert_eq!(PhysicalUnit::parse("µV").unwrap(), PhysicalUnit::Microvolts);
         assert_eq!(PhysicalUnit::parse("μV").unwrap(), PhysicalUnit::Microvolts);
+        assert_eq!(PhysicalUnit::parse("0.1uV").unwrap(), PhysicalUnit::TenthMicrovolts);
+        assert_eq!(PhysicalUnit::parse("0.1 µV").unwrap(), PhysicalUnit::TenthMicrovolts);
+        assert_eq!(PhysicalUnit::parse("nV").unwrap(), PhysicalUnit::Nanovolts);
+        assert!((PhysicalUnit::TenthMicrovolts.to_uv_scale() - 0.1).abs() < 1e-12);
+        assert!((PhysicalUnit::Nanovolts.to_uv_scale() - 1e-3).abs() < 1e-12);
         assert!(PhysicalUnit::parse("arbitrary").is_err());
     }
 

@@ -12,7 +12,7 @@ pub mod units;
 pub use channels::{
     bcic_iv_2a_channel_map, classify_auxiliary, resolve_channels, select_channel_system,
     ChannelKind, ChannelPolicy, ChannelResolutionReport, ChannelSystem, ResolvedChannel,
-    CANONICAL_19_NAMES,
+    BCIC_IV_2A_POSITIONAL_22, CANONICAL_19_NAMES,
 };
 pub use error::CoreError;
 pub use events::remap_events_pure;

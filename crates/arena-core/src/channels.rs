@@ -195,6 +195,9 @@ const STANDARD_1010_TABLE: &[(&str, [f32; 3])] = &[
     // Cerebellar / extra clinical anchors
     ("CB1", [-0.42000, -1.04000, -0.26000]),
     ("CB2", [0.42000, -1.04000, -0.26000]),
+    // Silverman true anterior temporal electrodes (clinical TUH / 10-20)
+    ("T1", [-0.79000, 0.14000, -0.45000]),
+    ("T2", [0.79000, 0.14000, -0.45000]),
 ];
 
 /// Reference electrode names (classified as `ChannelKind::Reference`, never unmapped).
@@ -234,7 +237,9 @@ fn strip_decorators(raw: &str) -> String {
     let mut s = raw.trim().to_string();
 
     // Strip leading channel-type prefixes (case-insensitive)
-    for prefix in &["EEG ", "EEG-", "EEG_", "EEG.", "POL ", "POL-", "POL_"] {
+    for prefix in &[
+        "EEG ", "EEG-", "EEG_", "EEG.", "EEG:", "POL ", "POL-", "POL_", "POL:", "EDF:",
+    ] {
         if s.len() > prefix.len()
             && s[..prefix.len()].eq_ignore_ascii_case(prefix)
         {
@@ -276,18 +281,21 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
     if u.is_empty() {
         return None;
     }
+    let cleaned = strip_decorators(raw).to_ascii_uppercase();
 
     // Annotations / triggers / status
     if u.contains("ANNOTATION")
         || u.starts_with("STI")
         || u.starts_with("TRIG")
         || u == "STATUS"
+        || cleaned == "STATUS"
         || u == "EVENT"
         || u == "EVENTS"
         || u == "MARKER"
         || u == "MARKERS"
         || u.starts_with("EVENT ")
         || u.starts_with("SYNC")
+        || u == "FEEDBACKEVENT"
     {
         return Some(ChannelKind::StimOrAnnotation);
     }
@@ -296,12 +304,21 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
     if u.contains("EOG")
         || u == "LOC"
         || u == "ROC"
+        || cleaned == "LOC"
+        || cleaned == "ROC"
         || u.starts_with("LOC-")
         || u.starts_with("ROC-")
+        || cleaned == "ROC-LOC"
+        || cleaned == "LOC-ROC"
         || u == "E1"
         || u == "E2"
         || u == "EOG1"
         || u == "EOG2"
+        || cleaned == "LEFTEYE"
+        || cleaned == "RIGHTEYE"
+        || cleaned == "HEOL"
+        || cleaned == "HEOR"
+        || matches!(cleaned.as_str(), "LO1" | "LO2" | "IO1" | "IO2" | "SO1" | "SO2")
         || u.starts_with("HEOG")
         || u.starts_with("VEOG")
         || u.starts_with("EYE")
@@ -310,7 +327,10 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
     }
 
     // ECG / EKG
-    if u.contains("ECG") || u.contains("EKG") || u == "HEART" || u.starts_with("HR") && u.len() <= 3
+    if u.contains("ECG")
+        || u.contains("EKG")
+        || u == "HEART"
+        || (u.starts_with("HR") && u.len() <= 3)
     {
         return Some(ChannelKind::Ecg);
     }
@@ -321,8 +341,19 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
         || u.contains("SUBMENTAL")
         || u.starts_with("LEG")
         || u.starts_with("TIB")
+        || matches!(cleaned.as_str(), "DX1-DX2" | "SX1-SX2")
     {
         return Some(ChannelKind::Emg);
+    }
+
+    // Numbered unused clinical auxiliary channels in TUH (e.g. "EEG 26-REF".."EEG 128-REF"),
+    // NOT opaque montage channels like BCIC IV 2a "EEG-0".."EEG-16".
+    if !cleaned.is_empty() && cleaned.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(n) = cleaned.parse::<u32>() {
+            if n >= 20 {
+                return Some(ChannelKind::OtherAux);
+            }
+        }
     }
 
     // Other clinical / PSG / auxiliary channels
@@ -340,7 +371,9 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
         || u.starts_with("ABDO")
         || u.starts_with("SNORE")
         || u.starts_with("TEMP")
-        || u.starts_with("DC") && u[2..].chars().all(|c| c.is_ascii_digit())
+        || (u.starts_with("DC") && u[2..].chars().all(|c| c.is_ascii_digit()))
+        || u.starts_with("EXG")
+        || u.starts_with("BIP")
         || u.starts_with("MISC")
         || u.starts_with("AUX")
         || u.starts_with("ACC")
@@ -352,11 +385,24 @@ pub fn classify_auxiliary(raw: &str) -> Option<ChannelKind> {
         || u == "RATE"
         || u == "POS"
         || u == "POSITION"
+        || u == "POSIZIONE"
         || u == "ORONASAL"
         || u == "NASAL"
         || u == "SUM"
         || u == "SOUND"
         || u == "MIC"
+        || u == "STAT"
+        || u == "OX STATUS"
+        || u == "TERMISTORE"
+        || u == "FLUSSO"
+        || u == "TORACE"
+        || u == "ADDOME"
+        || u == "ADDDOME"
+        || u == "RIBCAGE"
+        || u == "ABDOMEN"
+        || u == "BODYPOS"
+        || u == "SUBMENTAL"
+        || u == "ORO-NASAL"
     {
         return Some(ChannelKind::OtherAux);
     }
@@ -414,7 +460,7 @@ fn resolve_1005_interpolated(
         "FFT" => ("F", "FT"),
         "FFC" => ("F", "FC"),
         "FTT" => ("FT", "T"),
-        "FCC" => ("FC", "C"),
+        "FCC" | "CFC" => ("FC", "C"),
         "TTP" => ("T", "TP"),
         "CCP" => ("C", "CP"),
         "TPP" => ("TP", "P"),
@@ -432,7 +478,9 @@ fn resolve_1005_interpolated(
     };
 
     // Helper to look up a (row, col_label) with fallback for lateral temporal rows (FT/T/TP -> FC/C/CP)
-    let lookup_rc = |r: &str, c_str: &str| -> Option<[f32; 3]> {
+    // and lateral interpolation on sparse rows (FP, O, I) so full 128-ch 10-5 caps (HGD, MigraineDB,
+    // OpenBMI, BCIC-IV-1) resolve 100% of scalp channels with valid RAS coordinates.
+    let lookup_exact = |r: &str, c_str: &str| -> Option<[f32; 3]> {
         let key = format!("{}{}", r, c_str);
         if let Some(&(_, p)) = table.get(&key) {
             return Some(p);
@@ -448,6 +496,43 @@ fn resolve_1005_interpolated(
             _ => return None,
         };
         table.get(&format!("{}{}", alt_r, c_str)).map(|&(_, p)| p)
+    };
+
+    let lookup_rc = |r: &str, c_str: &str| -> Option<[f32; 3]> {
+        if let Some(p) = lookup_exact(r, c_str) {
+            return Some(p);
+        }
+        let n: u8 = c_str.parse().ok()?;
+        let parity = n % 2;
+        let mut lo_p: Option<(u8, [f32; 3])> = None;
+        let mut hi_p: Option<(u8, [f32; 3])> = None;
+        if let Some(pz) = lookup_exact(r, "Z") {
+            lo_p = Some((0, pz));
+        }
+        for k in (1..=10).filter(|k| k % 2 == parity) {
+            if let Some(pk) = lookup_exact(r, &k.to_string()) {
+                if k < n {
+                    lo_p = Some((k, pk));
+                } else if k > n && hi_p.is_none() {
+                    hi_p = Some((k, pk));
+                }
+            }
+        }
+        if let (Some((k1, p1)), Some((k2, p2))) = (lo_p, hi_p) {
+            let w = ((n - k1) as f32) / ((k2 - k1) as f32);
+            return Some([
+                p1[0] * (1.0 - w) + p2[0] * w,
+                p1[1] * (1.0 - w) + p2[1] * w,
+                p1[2] * (1.0 - w) + p2[2] * w,
+            ]);
+        }
+        let adj_r = match r {
+            "FP" => Some("AF"),
+            "O" => Some("PO"),
+            "I" => Some("O"),
+            _ => None,
+        }?;
+        lookup_exact(adj_r, c_str)
     };
 
     // Resolve lateral position for a given 10-10 row
@@ -743,6 +828,14 @@ pub fn select_channel_system(
     }
 }
 
+/// Canonical 22-channel positional order for BCIC IV 2a raw GDF files (where raw GDF headers
+/// store duplicate `"EEG"` labels at indices 1..6, 8, 10, 12..18, 20..21).
+/// Verified against official `desc_2a.pdf`: idx 19 (`EEG-Pz`) = `Pz`, idx 20 = `P2`, idx 21 = `POz`.
+pub const BCIC_IV_2A_POSITIONAL_22: [&str; 22] = [
+    "Fz", "FC3", "FC1", "FCz", "FC2", "FC4", "C5", "C3", "C1", "Cz", "C2", "C4", "C6", "CP3",
+    "CP1", "CPz", "CP2", "CP4", "P1", "Pz", "P2", "POz",
+];
+
 /// Verified BCIC IV 2a standard 22-channel montage rename map (mapping raw GDF labels
 /// `EEG-Fz`, `EEG-0`..`EEG-16`, `EEG-C3`, `EEG-Cz`, `EEG-C4`, `EEG-Pz` -> canonical 10-10 names).
 pub fn bcic_iv_2a_channel_map() -> BTreeMap<String, String> {
@@ -886,5 +979,66 @@ mod tests {
         let rep = resolve_channels(&raw_bcic, Some(&map), ChannelPolicy::Strict).unwrap();
         assert_eq!(rep.resolved_eeg.len(), 22);
         assert_eq!(rep.auxiliary_channels.len(), 3);
+    }
+
+    #[test]
+    fn test_full_1005_high_density_caps_resolve_zero_drops() {
+        // BCIC IV 1 (59ch incl. CFC7/8, CCP7/8)
+        let bcic1: Vec<String> = [
+            "AF3", "AF4", "F5", "F3", "F1", "Fz", "F2", "F4", "F6", "FC5", "FC3", "FC1", "FCz",
+            "FC2", "FC4", "FC6", "CFC7", "CFC5", "CFC3", "CFC1", "CFC2", "CFC4", "CFC6", "CFC8",
+            "T7", "C5", "C3", "C1", "Cz", "C2", "C4", "C6", "T8", "CCP7", "CCP5", "CCP3", "CCP1",
+            "CCP2", "CCP4", "CCP6", "CCP8", "CP5", "CP3", "CP1", "CPz", "CP2", "CP4", "CP6", "P5",
+            "P3", "P1", "Pz", "P2", "P4", "P6", "PO1", "PO2", "O1", "O2",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let rep1 = resolve_channels(&bcic1, None, ChannelPolicy::Strict).unwrap();
+        assert_eq!(rep1.resolved_eeg.len(), 59);
+
+        // HighGammaDataset (128ch = 126 EEG + M1/M2 reference)
+        let hgd: Vec<String> = [
+            "Fp1", "Fp2", "Fpz", "F7", "F3", "Fz", "F4", "F8", "FC5", "FC1", "FC2", "FC6", "M1",
+            "T7", "C3", "Cz", "C4", "T8", "M2", "CP5", "CP1", "CP2", "CP6", "P7", "P3", "Pz", "P4",
+            "P8", "POz", "O1", "Oz", "O2", "AF7", "AF3", "AF4", "AF8", "F5", "F1", "F2", "F6",
+            "FC3", "FCz", "FC4", "C5", "C1", "C2", "C6", "CP3", "CPz", "CP4", "P5", "P1", "P2",
+            "P6", "PO5", "PO3", "PO4", "PO6", "FT7", "FT8", "TP7", "TP8", "PO7", "PO8", "FT9",
+            "FT10", "TPP9h", "TPP10h", "PO9", "PO10", "P9", "P10", "AFF1", "AFz", "AFF2", "FFC5h",
+            "FFC3h", "FFC4h", "FFC6h", "FCC5h", "FCC3h", "FCC4h", "FCC6h", "CCP5h", "CCP3h",
+            "CCP4h", "CCP6h", "CPP5h", "CPP3h", "CPP4h", "CPP6h", "PPO1", "PPO2", "I1", "Iz", "I2",
+            "AFp3h", "AFp4h", "AFF5h", "AFF6h", "FFT7h", "FFC1h", "FFC2h", "FFT8h", "FTT9h",
+            "FTT7h", "FCC1h", "FCC2h", "FTT8h", "FTT10h", "TTP7h", "CCP1h", "CCP2h", "TTP8h",
+            "TPP7h", "CPP1h", "CPP2h", "TPP8h", "PPO9h", "PPO5h", "PPO6h", "PPO10h", "POO9h",
+            "POO3h", "POO4h", "POO10h", "OI1h", "OI2h",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let rep_hgd = resolve_channels(&hgd, None, ChannelPolicy::Strict).unwrap();
+        assert_eq!(rep_hgd.resolved_eeg.len(), 126);
+        assert_eq!(rep_hgd.reference_channels.len(), 2);
+
+        // MigraineDB (130ch = 128 EEG + M1/M2 reference)
+        let mig: Vec<String> = [
+            "Fp1", "AFp1", "AF7", "AF3", "AFF5h", "AFF1h", "F9", "F7", "F5", "F3", "F1", "FFT9h",
+            "FFT7h", "FFC5h", "FFC3h", "FFC1h", "FT9", "FT7", "FC5", "FC3", "FC1", "FTT9h",
+            "FTT7h", "FCC5h", "FCC3h", "FCC1h", "T7", "C5", "C3", "C1", "TTP7h", "CCP5h", "CCP3h",
+            "CCP1h", "TP9", "TP7", "CP5", "CP3", "CP1", "CPz", "TPP7h", "CPP5h", "CPP3h", "CPP1h",
+            "P9", "P7", "P5", "P3", "P1", "Pz", "PPO9h", "PPO5h", "PPO1h", "PO7", "PO3", "POz",
+            "PO9", "POO9h", "O1", "POO1", "I1", "OI1h", "Oz", "Iz", "Fpz", "Fp2", "AFp2", "AFz",
+            "AF4", "AF8", "AFF2h", "AFF6h", "Fz", "F2", "F4", "F6", "F8", "F10", "FFC2h", "FFC4h",
+            "FFC6h", "FFT8h", "FFT10h", "FCz", "FC2", "FC4", "FC6", "FT8", "FT10", "FCC2h",
+            "FCC4h", "FCC6h", "FTT8h", "FTT10h", "Cz", "C2", "C4", "C6", "T8", "CCP2h", "CCP4h",
+            "CCP6h", "TTP8h", "CP2", "CP4", "CP6", "TP8", "TP10", "CPP2h", "CPP4h", "CPP6h",
+            "TPP8h", "P2", "P4", "P6", "P8", "P10", "PPO2h", "PPO6h", "PPO10h", "PO4", "PO8",
+            "PO10", "POO2", "O2", "POO10h", "OI2h", "I2", "M1", "M2",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let rep_mig = resolve_channels(&mig, None, ChannelPolicy::Strict).unwrap();
+        assert_eq!(rep_mig.resolved_eeg.len(), 128);
+        assert_eq!(rep_mig.reference_channels.len(), 2);
     }
 }

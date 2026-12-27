@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 arena-core = { path = "../arena-core" }
+arena-datasets = { path = "../arena-datasets" }
 arena-dsp = { path = "../arena-dsp" }
 arena-io = { path = "../arena-io" }
 arena-probe = { path = "../arena-probe" }

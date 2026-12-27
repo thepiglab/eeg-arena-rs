@@ -5,6 +5,9 @@ use arena_core::{
     DatasetQcSummary, OffByOneDiagnosis, PhysicalUnit, ProvenanceMetadata, SlidingOverlapReport,
     SubjectRmsSpreadReport, TaskType, UnitAuditReport, UnitBounds, UnitPolicy,
 };
+use arena_datasets::{
+    catalog as dataset_catalog, find_dataset, ingest_dataset, IngestConfig, ProtocolTier,
+};
 use arena_dsp::{preprocess_recording, DspConfig, LineNoisePolicy};
 use arena_io::{
     read_edf_file, read_feature_matrix_f32, read_labels_1d, EegBinStore, EegBinWriter,
@@ -38,6 +41,56 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Display the catalog of all 25 supported EEG-Arena datasets (68 tasks), sources, units & bug fixes
+    Catalog {
+        /// Output complete catalog as machine-readable JSON
+        #[arg(long)]
+        json: bool,
+        /// Optional dataset ID to inspect in full detail (including all tasks and upstream bugs fixed)
+        #[arg(long)]
+        dataset: Option<String>,
+    },
+
+    /// Ingest raw files for any of the 25 supported EEG-Arena datasets into a verified .eegbin store
+    Ingest {
+        /// Dataset ID (e.g. `bcic_iv_2a`, `bcic_iv_2b`, `physionet_erpbci`, `tuh_eeg_events`)
+        #[arg(long)]
+        dataset: String,
+        /// Directory containing raw dataset files (read-only)
+        #[arg(long)]
+        raw_dir: PathBuf,
+        /// Output directory for `<dataset>__<task>.eegbin`, `.meta.json`, and `.ingest_report.json`
+        #[arg(long)]
+        out: PathBuf,
+        /// Specific task name to extract (defaults to dataset's primary task)
+        #[arg(long)]
+        task: Option<String>,
+        /// Optional maximum number of subjects to ingest (implies partial mode for smoke/stream tests)
+        #[arg(long)]
+        max_subjects: Option<usize>,
+        /// Target sampling rate in Hz (default: 200.0)
+        #[arg(long, default_value_t = 200.0)]
+        sfreq: f64,
+        /// Bandpass highpass cutoff in Hz (0 to disable)
+        #[arg(long, default_value_t = 0.5)]
+        low_cut: f64,
+        /// Bandpass lowpass cutoff in Hz (0 to disable)
+        #[arg(long, default_value_t = 45.0)]
+        high_cut: f64,
+        /// Channel montage selector: `all`, `19`, `10-20`, `10-10`, `10-5`
+        #[arg(long, default_value = "all")]
+        channel_system: String,
+        /// Enforce strict benchmark completeness (full subject count & non-empty classes)
+        #[arg(long, default_value_t = false)]
+        strict: bool,
+        /// Allow partial subject subsets (e.g. single-subject stream verification)
+        #[arg(long, default_value_t = false)]
+        allow_partial: bool,
+        /// Unit policy: `strict` or `quarantine`
+        #[arg(long, default_value = "strict")]
+        unit_policy: String,
+    },
+
     /// Forensic audit of an .eegbin store (checksum, unit scale, off-by-one framing, channels, QC, duplicates)
     Audit {
         /// Path to `.meta.json` manifest
@@ -360,6 +413,177 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Catalog { json, dataset } => {
+            if let Some(ds_id) = dataset {
+                let spec = find_dataset(&ds_id)
+                    .ok_or_else(|| format!("unknown dataset '{}' (run `eeg-arena catalog`)", ds_id))?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    println!("=== {} ({}) ===", spec.id, spec.display_name);
+                    println!(
+                        "Tier: {:?} | Paradigm: {} | Format: {:?}",
+                        spec.tier, spec.paradigm, spec.format_family
+                    );
+                    println!(
+                        "Source: {} | License/Auth: {}",
+                        spec.official_url, spec.license_and_auth
+                    );
+                    println!(
+                        "Unit: {} | Line Freq: {:.0} Hz | Ref: {:?} | Per-Trial Filter: {} | Native Fs: {:.0} Hz",
+                        spec.declared_unit.symbol(),
+                        spec.line_freq.hz(),
+                        spec.reference_policy,
+                        spec.per_trial_filtering,
+                        spec.native_sfreq_hz
+                    );
+                    println!(
+                        "Expected: {} subjects, {} EEG channels | Subject Rule: {}",
+                        spec.expected_subjects, spec.expected_channels, spec.subject_id_strategy
+                    );
+                    println!("Upstream Bugs Fixed:");
+                    for bug in &spec.upstream_bugs_fixed {
+                        println!("  - {}", bug);
+                    }
+                    println!("Tasks ({}):", spec.tasks.len());
+                    for t in &spec.tasks {
+                        println!(
+                            "  - {} ({:?}, {} classes, [{:.2}, {:.2})s, {:?})",
+                            t.name, t.task_type, t.num_classes, t.tmin_sec, t.tmax_sec, t.strategy
+                        );
+                        if let Some(ref w) = t.cs_warning {
+                            println!("      WARNING: {}", w);
+                        }
+                    }
+                }
+            } else {
+                let all = dataset_catalog();
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    let n_tasks: usize = all.iter().map(|d| d.tasks.len()).sum();
+                    println!(
+                        "eeg-arena-rs Dataset Catalog — {} datasets ({} tasks)",
+                        all.len(),
+                        n_tasks
+                    );
+                    println!(
+                        "{:<26} {:<9} {:<16} {:<6} {:<5} {:>4} {:>5} {:>5}  {}",
+                        "DATASET", "TIER", "FORMAT", "UNIT", "MAINS", "CH", "SUBJ", "TASKS", "SOURCE"
+                    );
+                    println!("{}", "-".repeat(120));
+                    for d in &all {
+                        let tier = match d.tier {
+                            ProtocolTier::ProtocolI => "Proto-I",
+                            ProtocolTier::Extended => "Extended",
+                        };
+                        println!(
+                            "{:<26} {:<9} {:<16} {:<6} {:<5} {:>4} {:>5} {:>5}  {}",
+                            d.id,
+                            tier,
+                            format!("{:?}", d.format_family),
+                            d.declared_unit.symbol(),
+                            format!("{:.0}Hz", d.line_freq.hz()),
+                            d.expected_channels,
+                            d.expected_subjects,
+                            d.tasks.len(),
+                            d.official_url
+                        );
+                    }
+                    println!("\nRun `eeg-arena catalog --dataset <id>` for task schemas & upstream bug fixes.");
+                }
+            }
+        }
+
+        Commands::Ingest {
+            dataset,
+            raw_dir,
+            out,
+            task,
+            max_subjects,
+            sfreq,
+            low_cut,
+            high_cut,
+            channel_system,
+            strict,
+            allow_partial,
+            unit_policy,
+        } => {
+            let ch_sys = match channel_system.to_ascii_lowercase().as_str() {
+                "all" => ChannelSystem::All,
+                "19" => ChannelSystem::Canonical19,
+                "10-20" | "1020" => ChannelSystem::Standard1020,
+                "10-10" | "1010" => ChannelSystem::Standard1010,
+                "10-5" | "1005" => ChannelSystem::Standard1005,
+                other => return Err(format!("invalid --channel-system '{}'", other)),
+            };
+            let upolicy = match unit_policy.to_ascii_lowercase().as_str() {
+                "strict" => UnitPolicy::StrictFail,
+                "quarantine" => UnitPolicy::Quarantine,
+                other => return Err(format!("invalid --unit-policy '{}'", other)),
+            };
+            // Default to strict unless --allow-partial or --max-subjects was explicitly requested
+            let effective_strict = strict || (!allow_partial && max_subjects.is_none());
+            let effective_partial = allow_partial || max_subjects.is_some();
+            let cfg = IngestConfig {
+                target_sfreq: sfreq,
+                low_cut_hz: if low_cut > 0.0 { Some(low_cut) } else { None },
+                high_cut_hz: if high_cut > 0.0 { Some(high_cut) } else { None },
+                channel_system: ch_sys,
+                max_subjects,
+                strict: effective_strict && !effective_partial,
+                allow_partial: effective_partial,
+                unit_policy: upolicy,
+            };
+
+            let t0 = Instant::now();
+            let (manifest, report) =
+                ingest_dataset(&dataset, &raw_dir, &out, task.as_deref(), &cfg)
+                    .map_err(|e| e.to_string())?;
+            println!(
+                "=== eeg-arena ingest: {} ({}) ===",
+                report.dataset_id, report.task_name
+            );
+            println!(
+                "Files: {} | Segments: {} | Subjects: {}/{} | Shape: [N={}, C={}, T={}] @ {:.1} Hz",
+                report.n_files_processed,
+                report.n_segments_processed,
+                report.n_subjects,
+                report.expected_subjects,
+                manifest.n_windows,
+                manifest.n_channels,
+                manifest.n_times,
+                manifest.sfreq
+            );
+            println!(
+                "Extracted: {} | Kept: {} | Dedup Dropped: {} | Label Conflicts: {} | Flat Ch Dropped: {:?}",
+                report.n_epochs_extracted,
+                report.n_epochs_kept,
+                report.n_duplicates_dropped,
+                report.n_label_conflicts_dropped,
+                report.dropped_flat_channels
+            );
+            println!("Class Counts:    {:?}", report.class_counts);
+            println!("Unit Audit:      {}", report.unit_audit.message);
+            println!("Subject Spread:  {}", report.subject_rms_spread.message);
+            for w in &report.warnings {
+                println!("Warning:         {}", w);
+            }
+            println!(
+                "Committed:       {} (Blake3={}..., {:.2}s) | STATUS: {}",
+                report.out_meta_path,
+                &manifest.data_blake3[..16],
+                t0.elapsed().as_secs_f64(),
+                if report.overall_pass { "PASS" } else { "FAIL" }
+            );
+        }
+
         Commands::Audit {
             meta,
             json_out,

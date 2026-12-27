@@ -15,6 +15,7 @@ arena-dsp = { path = "../arena-dsp" }
 arena-probe = { path = "../arena-probe" }
 arena-splits = { path = "../arena-splits" }
 blake3.workspace = true
+flate2.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 serde.workspace = true

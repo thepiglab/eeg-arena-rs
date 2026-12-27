@@ -5,6 +5,7 @@ members = [
     "crates/arena-splits",
     "crates/arena-probe",
     "crates/arena-io",
+    "crates/arena-datasets",
     "crates/arena-cli",
 ]
 resolver = "2"
@@ -19,6 +20,7 @@ repository = "https://github.com/thepiglab/eeg-arena-rs"
 [workspace.dependencies]
 blake3 = "1.5"
 clap = { version = "4.5", features = ["derive"] }
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 memmap2 = "0.9"
 rayon = "1.10"
 regex = "1.11"

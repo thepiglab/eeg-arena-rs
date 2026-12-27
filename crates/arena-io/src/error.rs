@@ -11,6 +11,18 @@ pub enum IoError {
     #[error("EDF/BDF parse error: {0}")]
     EdfParse(String),
 
+    #[error("GDF parse error: {0}")]
+    GdfParse(String),
+
+    #[error("MATLAB Level-5 .mat parse error: {0}")]
+    MatParse(String),
+
+    #[error("BrainVision (.vhdr/.vmrk/.eeg) parse error: {0}")]
+    BrainVisionParse(String),
+
+    #[error("CSV/TSV/annotation parse error: {0}")]
+    CsvParse(String),
+
     #[error("NPY parse/write error: {0}")]
     Npy(String),
 

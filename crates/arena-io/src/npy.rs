@@ -15,6 +15,92 @@ pub struct NpyMatrixF32 {
 }
 
 #[derive(Debug, Clone)]
+pub struct NpyTensorF32 {
+    pub shape: Vec<usize>,
+    pub data: Vec<f32>,
+}
+
+/// Read an arbitrary-rank C-contiguous `.npy` float tensor (`<f4` or `<f8`).
+pub fn read_npy_tensor_f32(path: &Path) -> Result<NpyTensorF32, IoError> {
+    let mut bytes = Vec::new();
+    File::open(path)?.read_to_end(&mut bytes)?;
+    let hdr = parse_npy_header(&bytes)?;
+    if hdr.fortran_order {
+        return Err(IoError::Npy(
+            "Fortran-order NPY tensors not supported; save C-contiguous".into(),
+        ));
+    }
+    let n: usize = hdr.shape.iter().product();
+    let body = &bytes[hdr.data_offset..];
+    let mut data = Vec::with_capacity(n);
+    match hdr.descr.as_str() {
+        "<f4" | "=f4" | "f4" => {
+            if body.len() < n * 4 {
+                return Err(IoError::Npy("truncated <f4 tensor payload".into()));
+            }
+            for chunk in body[..n * 4].chunks_exact(4) {
+                data.push(f32::from_le_bytes(chunk.try_into().unwrap()));
+            }
+        }
+        "<f8" | "=f8" | "f8" => {
+            if body.len() < n * 8 {
+                return Err(IoError::Npy("truncated <f8 tensor payload".into()));
+            }
+            for chunk in body[..n * 8].chunks_exact(8) {
+                data.push(f64::from_le_bytes(chunk.try_into().unwrap()) as f32);
+            }
+        }
+        other => {
+            return Err(IoError::Npy(format!(
+                "unsupported tensor dtype '{}'",
+                other
+            )));
+        }
+    }
+    Ok(NpyTensorF32 {
+        shape: hdr.shape,
+        data,
+    })
+}
+
+/// Write an arbitrary-rank C-contiguous `f32` tensor atomically as a NumPy `.npy` v1.0 file.
+pub fn write_npy_tensor_f32(path: &Path, shape: &[usize], data: &[f32]) -> Result<(), IoError> {
+    let expected: usize = shape.iter().product();
+    if data.len() != expected {
+        return Err(IoError::Npy(format!(
+            "tensor len {} != prod({:?}) = {}",
+            data.len(),
+            shape,
+            expected
+        )));
+    }
+    let shape_str = if shape.len() == 1 {
+        format!("({},)", shape[0])
+    } else {
+        let dims: Vec<String> = shape.iter().map(|d| d.to_string()).collect();
+        format!("({})", dims.join(", "))
+    };
+    let dict = format!(
+        "{{'descr': '<f4', 'fortran_order': False, 'shape': {}, }}",
+        shape_str
+    );
+    let mut hdr = dict.into_bytes();
+    while (10 + hdr.len() + 1) % 64 != 0 {
+        hdr.push(b' ');
+    }
+    hdr.push(b'\n');
+    let mut out = Vec::with_capacity(10 + hdr.len() + data.len() * 4);
+    out.extend_from_slice(b"\x93NUMPY\x01\x00");
+    out.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+    out.extend_from_slice(&hdr);
+    for &v in data {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    atomic_write_bytes(path, &out)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
 pub struct NpyArray1D {
     pub as_i64: Vec<i64>,
     pub as_f64: Vec<f64>,

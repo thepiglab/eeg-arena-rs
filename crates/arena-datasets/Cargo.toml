@@ -1,0 +1,18 @@
+[package]
+name = "arena-datasets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Declarative registry and leak-proof pure-Rust raw ingestion recipes for all 25 EEG-Arena datasets (68+ tasks)"
+
+[dependencies]
+arena-core = { path = "../arena-core" }
+arena-dsp = { path = "../arena-dsp" }
+arena-io = { path = "../arena-io" }
+arena-splits = { path = "../arena-splits" }
+blake3.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

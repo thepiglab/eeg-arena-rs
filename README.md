@@ -4,7 +4,8 @@
 
 <p align="center">
   <a href="#-integrity-guarantees"><img alt="AUDIT_GUARANTEES" src="https://img.shields.io/badge/INTEGRITY__GATES-10%20P0%20Guards-2D6A4F?style=flat-square"></a>
-  <a href="#-workspace-architecture"><img alt="CRATES" src="https://img.shields.io/badge/Workspace-6%20Rust%20Crates-CE422B?style=flat-square&logo=rust&logoColor=white"></a>
+  <a href="#-workspace-architecture"><img alt="CRATES" src="https://img.shields.io/badge/Workspace-7%20Rust%20Crates-CE422B?style=flat-square&logo=rust&logoColor=white"></a>
+  <a href="#-supported-datasets--native-ingestion"><img alt="DATASETS" src="https://img.shields.io/badge/Datasets-25%20%2868%20Tasks%29-1D3557?style=flat-square"></a>
   <a href="#-verified-parity--benchmarks"><img alt="PARITY" src="https://img.shields.io/badge/sklearn%2FSciPy%20Parity-%3C1e--15-0A7EA4?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-6C757D?style=flat-square"></a>
 </p>
@@ -21,15 +22,17 @@
 
 `eeg-arena-rs` is a clean-room, high-throughput Rust rewrite of the core EEG benchmarking engine originally pioneered by [`OrangeP0P/eeg-arena`](https://github.com/OrangeP0P/eeg-arena) (`v0.2.1`, commit `6bbbe192`).
 
-Instead of rewriting dozens of PyTorch foundation models in Rust, `eeg-arena-rs` puts the **entire data, DSP, split-integrity, duplicate-detection, and evaluation stack** into six lean, zero-warning Rust crates, while keeping a thin, zero-copy C-ABI / Python bridge (`python/eeg_arena_rs/`) to feed any PyTorch EEG foundation model or custom feature extractor on any machine (laptop, local workstation, or server — **100% scheduler- and cluster-agnostic**).
+Instead of rewriting dozens of PyTorch foundation models in Rust, `eeg-arena-rs` puts the **entire raw-ingestion, format-decoding, DSP, split-integrity, duplicate-detection, and evaluation stack** into seven lean, zero-warning Rust crates, while keeping a thin, zero-copy C-ABI / Python bridge (`python/eeg_arena_rs/`) to feed any PyTorch EEG foundation model or custom feature extractor on any machine (laptop, local workstation, or server — **100% scheduler- and cluster-agnostic**).
 
 ## ✨ Highlights
 
+- **Pure-Rust raw format readers (zero C-lib / MNE bloat):** Native readers for **EDF / EDF+ / 24-bit BioSemi BDF**, **GDF v1.25/1.99/2.xx** (with Mode 1 & Mode 3 event tables), **MATLAB Level-5 `.mat`** (uncompressed & zlib-compressed structs/cells/matrices), **BrainVision (`.vhdr`/`.vmrk`/`.eeg`)**, **CSV/TSV**, and **NumPy `.npy`**.
+- **Native ingestion recipes for all 25 EEG-Arena datasets (`68` tasks):** Clean declarative registry and end-to-end pure-Rust ingestion (`eeg-arena catalog`, `eeg-arena ingest`) covering all 22 Protocol-I datasets + 3 extended clinical/sleep/emotion benchmarks — fixing every documented P0/P1 upstream corruption bug structurally.
 - **Leak-proof by construction:** Cryptographic BLAKE3 subject-disjoint `StratifiedGroupKFold` (`CS`), `LOSO`, and guard-gap temporal blocked `WS` splits — with hard runtime errors on single-class folds, subject collisions, or duplicate waveforms.
-- **Physically verified EEG storage (`.eegbin`):** Explicit `V | mV | µV` unit contracts, automated RMS & inter-subject spread gates, flat-channel detection, verified RAS 10-05/10-20 3D coordinates, and atomic manifest writes (zero CSV concurrency races).
-- **Pure-Rust deterministic DSP (`arena-dsp`):** Zero-phase 4th-order Butterworth SOS `filtfilt`, auto-detected `50 Hz` vs `60 Hz` line-noise notch, anti-aliased Kaiser-sinc resampling, and per-window QC telemetry.
+- **Physically verified EEG storage (`.eegbin`):** Explicit `V | mV | uV | 0.1uV | nV` unit contracts, mandatory pre-filter BioSemi CAR, automated RMS & inter-subject spread gates, always-flat channel quarantine, verified RAS 10-05/10-20 3D coordinates, and atomic manifest writes (zero CSV concurrency races).
+- **Pure-Rust deterministic DSP (`arena-dsp`):** Per-trial / per-segment zero-phase 4th-order Butterworth SOS `filtfilt`, dataset-owned Nyquist-safe `50 Hz` vs `60 Hz` line-noise notch, anti-aliased Kaiser-sinc resampling, and per-window QC telemetry.
 - **Fast multi-threaded linear probing (`arena-probe`):** Rayon-parallel warm-start L-BFGS (`LogisticRegression`) and closed-form Ridge with `10⁻¹⁶` metric parity against `scikit-learn`/`SciPy` and **2.1×–3.7×** wall-clock speedup on large `[20,000 × 4,096 × 5]` multi-class EEG feature matrices.
-- **Dual-mode HDF5 migration (`compat` & `clean`):** Convert existing EEG-Arena HDF5 caches bit-exactly to reproduce legacy benchmarks (`--mode compat`) or clean them automatically (`--mode clean --fix-units`) to quantify the impact of upstream bugs.
+- **Zero-bloat public stream verification:** `scripts/stream_verify_public.py` streams 1–2 real raw files per public PhysioNet dataset into a temp folder, runs `eeg-arena ingest` + `eeg-arena audit`, and deletes the temp files immediately.
 
 ---
 
@@ -65,14 +68,17 @@ eeg-arena-rs/
 │   │                              # stratified 5-fold CS, LOSO, guard-gap blocked WS
 │   ├── arena-probe/               # Train-only StandardScaler, Rayon warm-start L-BFGS & Ridge,
 │   │                              # BalAcc/AUROC/F1/Kappa/r/R²/RMSE, 95% CIs, exact Wilcoxon
-│   ├── arena-io/                  # Pure-Rust EDF/EDF+/BDF reader, zero-copy .eegbin mmap store,
-│   │                              # NumPy .npy I/O, FeatureExtractor trait, C-ABI FFI
-│   └── arena-cli/                 # `eeg-arena` binary: audit, preprocess, split, probe, bench
+│   ├── arena-io/                  # Pure-Rust EDF/EDF+/BDF, GDF, MAT5, BrainVision, CSV/TSV & NPY
+│   │                              # readers, zero-copy .eegbin mmap store, FeatureExtractor, C-ABI FFI
+│   ├── arena-datasets/            # Declarative registry & pure-Rust ingestion recipes for all 25
+│   │                              # EEG-Arena datasets (22 Protocol-I + 3 Extended = 68 tasks)
+│   └── arena-cli/                 # `eeg-arena` binary: catalog, ingest, audit, preprocess, split, probe, bench
 ├── python/
 │   └── eeg_arena_rs/
 │       ├── bridge.py              # Zero-copy mmap loader & C-ABI wrapper for PyTorch / NumPy
 │       └── convert_hdf5.py        # Dual-mode (`compat` | `clean`) HDF5 -> .eegbin converter
 └── scripts/
+    ├── stream_verify_public.py    # Zero-bloat stream-1-subject -> ingest -> audit -> delete verifier
     └── verify_sklearn_parity.py   # Automated parity & speed suite vs scikit-learn / SciPy
 ```
 
@@ -91,30 +97,51 @@ cd eeg-arena-rs
 # Build optimized release binary & C-ABI shared library
 cargo build --release
 
-# Run all unit & end-to-end integration tests (33 tests, <0.3s)
+# Run all unit & end-to-end integration tests (50 tests, 0 warnings)
 cargo test --release
 ```
 
-### Step 2: 🔍 Audit & Convert Datasets
+### Step 2: 📚 Inspect Dataset Catalog & Ingest Raw Datasets (Pure Rust)
 
-Convert an existing EEG-Arena HDF5 cache (requires `h5py` and `numpy` in Python) or ingest raw `.edf`/`.bdf` files directly with the Rust CLI:
+List all 25 supported datasets (68 tasks) or ingest raw `.edf`/`.bdf`/`.gdf`/`.mat`/`.vhdr`/`.csv` directories directly into verified `.eegbin` stores:
 
 ```bash
-# 1a. Convert an existing HDF5 cache in strict clean mode (fixes units & +1 off-by-one framing)
+# 1. Inspect the full 25-dataset catalog (or inspect a single dataset's tasks & fixed bugs)
+./target/release/eeg-arena catalog
+./target/release/eeg-arena catalog --dataset bcic_iv_2b
+
+# 2a. Ingest any of the 25 datasets cleanly from raw files (fixes units, channels, events, dedup)
+./target/release/eeg-arena ingest \
+  --dataset bcic_iv_2a \
+  --raw-dir /path/to/raw/bcic_iv_2a \
+  --out ./clean_store \
+  --task motor_imagery_left_right_foot_tongue_4class --strict
+
+# 2b. Or stream-verify public PhysioNet datasets (downloads 1 subject, audits, deletes immediately!)
+python3 scripts/stream_verify_public.py --binary ./target/release/eeg-arena --datasets all
+
+# 2c. Or convert an existing legacy HDF5 cache in clean mode
 python3 python/eeg_arena_rs/convert_hdf5.py \
   --input /path/to/cache.hdf5 \
   --output-dir ./clean_store \
   --mode clean --fix-units
 
-# 1b. Or preprocess raw EDF/EDF+/BDF recordings directly in pure Rust
-./target/release/eeg-arena preprocess \
-  --input /path/to/recording.edf \
-  --output-dir ./clean_store \
-  --unit uV --sfreq 200 --window-sec 4.0 --bandpass 0.5,45.0 --notch auto
-
-# 2. Run the full integrity & leakage audit (units, flat channels, overlap, duplicates, channels)
-./target/release/eeg-arena audit --meta ./clean_store/store.meta.json
+# 3. Run the full integrity & leakage audit (checksum, units, flat channels, overlap, duplicates, channels)
+./target/release/eeg-arena audit ./clean_store/bcic_iv_2a__motor_imagery_left_right_foot_tongue_4class.meta.json
 ```
+
+---
+
+## 📦 Supported Datasets & Native Ingestion
+
+`arena-datasets` provides clean, leak-proof pure-Rust ingestion recipes for **all 22 Protocol-I datasets + 3 Extended datasets (`68` tasks total)** — run `eeg-arena catalog [--json]` for full official URLs, licensing, and task specs:
+
+| Tier | Dataset IDs | Formats | Key Upstream Bugs Fixed Structurally |
+| :--- | :--- | :--- | :--- |
+| **Motor Imagery (Proto-I)** | `bcic_iv_1`, `bcic_iv_2a`, `bcic_iv_2b`, `figshare_largemi`, `figshare_meng2019`, `figshare_shudb`, `figshare_stroke`, `other_highgammadataset`, `other_openbmi`, `physionet_eegmmidb` | `.gdf`+`.mat`, `.mat`, `.edf`, `.vhdr` | `bcic_iv_2b` 64.6% cue-vs-feedback fabrication & `*02T` drops; `bcic_iv_2a` `A04T` cascade, `22→5` drop & `Pz/P2/POz` swap; `bcic_iv_1` `0.1uV` & 59ch (`CFC/CCP`); HGD Issue #1 (`1` vs `10..14`) & `"rest"` 4th class; SHUDB 52.6% `.mat`+`.edf` dups; Stroke flat-ch NaNs & `sub-04≡sub-05`; Meng2019 60 Hz & 49 Hz notch bug; OpenBMI seam FIR bleed |
+| **ERP / Cognitive / Affective / Audio (Proto-I)** | `kaggle_inria`, `other_faced`, `physionet_eegmat`, `physionet_erpbci`, `zenodo_dtu`, `zenodo_kul` | `.csv`, `.edf`, `.mat`, `.npy` | `erpbci` 100% CS run-as-subject leak, missing Row 2 `"GHIJKL"` & multi-char `#Tgt*`; `kaggle_inria` `10⁷×` scale & 49.8% zero-pad (`T=200`); `faced` `1.4×10⁸×` scale, 33s FIR bleed & final-seg drop; `eegmat`/`dtu`/`kul` 94%–100% 50%-overlap `ws` leak |
+| **Sleep & Clinical (Proto-I)** | `other_migrainedb`, `physionet_capslpdb`, `physionet_hmcsleepstaging`, `physionet_ucddb`, `tuh_eeg_events`, `tuh_eeg_slowing` | `.bdf`, `.edf`/`.rec` + `.txt`/`.csv` | `migrainedb` BioSemi pre-filter CAR killing `8,514×` RMS spread & stratified CS killing Fold 4 single-class; `capslpdb` `rbd10≡rbd11` quarantine; `ucddb` Jaeger-Toennies `dim='NV'` `1 mV` calibration; `tuev` `eval/` patient IDs + `.rec` dedup + cross-class dup quarantine; `tusl` per-channel conflict merge & non-overlapping 5s |
+| **Extended Benchmarks** | `physionet_chbmit`, `physionet_sleepedfx`, `other_seed` | `.edf`, `.mat` | `chbmit` key-based summary parser recovering all 16 `chb24` seizures + `chb21→chb01` & `chb17a/b/c` merge; `sleepedfx` `SC4XX`/`ST7XX` night-merging + `>=30.0-1e-6`; `seed` per-trial independent filtering |
 
 ### Step 3: ✂️ Generate Verified Leak-Proof Splits & Evaluate Features
 
@@ -179,7 +206,7 @@ Verified locally via `python3 scripts/verify_sklearn_parity.py` on an Apple M1 M
 ## 🗺️ Roadmap
 
 - [x] **Phase 1:** Core 6-crate Rust engine (`arena-core`, `arena-dsp`, `arena-splits`, `arena-probe`, `arena-io`, `arena-cli`), atomic `.eegbin` format, HDF5 `compat`/`clean` converter, C-ABI + Python bridge, and `scikit-learn`/`SciPy` parity verification.
-- [ ] **Phase 2:** Native Rust dataset ingestion recipes for all 22+ public EEG-Arena datasets (clean raw ingestion fixing `bcic_iv_2b`, `bcic_iv_2a`, `physionet_erpbci`, `other_highgammadataset`, `other_migrainedb`, `figshare_shudb`, `physionet_capslpdb`, `figshare_stroke`, and `tuh_eeg_events`).
+- [x] **Phase 2:** Pure-Rust format readers (`EDF/EDF+/BDF`, `GDF`, `MAT5`, `BrainVision`, `CSV/TSV`) and native ingestion recipes (`arena-datasets`, `eeg-arena catalog`, `eeg-arena ingest`, `scripts/stream_verify_public.py`) for all 25 EEG-Arena datasets (`68` tasks), verified on real raw data with zero disk bloat.
 - [ ] **Phase 3:** Standardized PyTorch evaluation adapters for open EEG foundation models with strict checkpoint-load verification (zero silent weight drops).
 
 ---
