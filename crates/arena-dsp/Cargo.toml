@@ -1,0 +1,12 @@
+[package]
+name = "arena-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust deterministic EEG DSP: zero-phase Butterworth SOS bandpass, auto 50/60 Hz line-noise notch, Kaiser-sinc resampler, and per-window QC telemetry"
+
+[dependencies]
+arena-core = { path = "../arena-core" }
+rayon.workspace = true
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "arena-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fast leak-proof EEG benchmark CLI (`eeg-arena`): audit, preprocess, split, probe, bench"
+
+[[bin]]
+name = "eeg-arena"
+path = "src/main.rs"
+
+[dependencies]
+arena-core = { path = "../arena-core" }
+arena-dsp = { path = "../arena-dsp" }
+arena-io = { path = "../arena-io" }
+arena-probe = { path = "../arena-probe" }
+arena-splits = { path = "../arena-splits" }
+clap.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,12 @@
+/target/
+**/*.rs.bk
+*.pdb
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.eegbin
+*.tmp.*
+/scratch/
+/bench_out/

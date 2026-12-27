@@ -1,0 +1,22 @@
+[package]
+name = "arena-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dual-mode EEG I/O: pure-Rust EDF/EDF+/BDF reader, zero-copy .eegbin mmap store, NumPy .npy reader/writer, and C-ABI FFI"
+
+[lib]
+name = "arena_io"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+arena-core = { path = "../arena-core" }
+arena-dsp = { path = "../arena-dsp" }
+arena-probe = { path = "../arena-probe" }
+arena-splits = { path = "../arena-splits" }
+blake3.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

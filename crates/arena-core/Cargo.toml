@@ -1,0 +1,12 @@
+[package]
+name = "arena-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Canonical EEG data model, physical unit contract, exact window framing, 10-5/10-20/10-10 channel resolver, and .eegbin manifest"
+
+[dependencies]
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
